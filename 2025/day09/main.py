@@ -1,0 +1,217 @@
+import numpy as np
+
+
+class Point:
+    def __init__(self, x: float, y: float):
+        self._x = x
+        self._y = y
+
+    @property
+    def x(self):
+        return self._x
+
+    @property
+    def y(self):
+        return self._y
+
+    def __eq__(self, point):
+        if isinstance(point, Point):
+            return (self.x, self.y) == (point.x, point.y)
+        return False
+
+    def __repr__(self):
+        return f"{int(self.x)}, {int(self.y)}"
+
+
+class Rectangle:
+    def __init__(self, point1: Point, point2: Point, area):
+        # Sort them such that point 1 is always furthest to the "left"
+        if point1.x > point2.x:
+            tmp_point = point1
+            point1 = point2
+            point2 = tmp_point
+
+        self._rp1_bottom_left = point1.y <= point2.y
+        self._red_point1 = point1
+        self._red_point2 = point2
+        self._green_point1 = Point(point1.x, point2.y)
+        self._green_point2 = Point(point2.x, point1.y)
+        self._border_points = [
+            self._red_point1,
+            self._red_point2,
+            self._green_point1,
+            self._green_point2,
+        ]
+        self._point_inside = Point((point1.x + point2.x) / 2, (point1.y + point2.y) / 2)
+        self._additional_points = [
+            point
+            for point in [self._green_point1, self._green_point2, self._point_inside]
+            if point != point1 and point != point2
+        ]
+        self._area = area
+
+    def __repr__(self):
+        return f"{self._red_point1} -> {self._red_point2}"
+
+    def area(self):
+        return self._area
+
+    def inside_strict(self, point: Point):
+        if point.x <= self._red_point1.x or point.x >= self._red_point2.x:
+            return False
+
+        if self._rp1_bottom_left:
+            return point.y > self._red_point1.y and point.y < self._red_point2.y
+        else:
+            return point.y < self._red_point1.y and point.y > self._red_point2.y
+
+    def is_border_point(self, point: Point):
+        return any([point == border_point for border_point in self._border_points])
+
+    def additional_points(self):
+        return self._additional_points
+
+
+class Polygon:
+    def __init__(self, points: np.ndarray):
+        self._num_vertices = len(points)
+        points = np.append(points, points[0].reshape(1, -1), axis=0)
+        self._vertices = points
+        self._edges = np.diff(points, axis=0)
+
+        ## Set x just outside polygon to use for inside check
+        self._x_outside = np.amax(points[:, 0]).item() + 1
+
+    def inside(self, point):
+        boundary_intesections = 0
+
+        px = point[0]
+        py = point[1]
+
+        for i in range(self._num_vertices):
+            vertix1 = self._vertices[i]
+            vertix2 = self._vertices[i + 1]
+            v1x = vertix1[0]
+            v1y = vertix1[1]
+            v2x = vertix2[0]
+            v2y = vertix2[1]
+
+            if v1y == v2y:
+                ## Same y value, can only intersect this edge if same y and x between
+                if v1y == py and px >= min(v1x, v2x) and px <= max(v1x, v2x):
+                    boundary_intesections = 1
+                    break
+            else:
+                ## Boundary with constant x, see if intersect!
+                if py >= min(v1y, v2y) and py <= max(v1y, v2y) and px <= v1x:
+                    if px == v1x:
+                        boundary_intesections = 1
+                        break
+                    boundary_intesections += 1
+
+        return boundary_intesections % 2 != 0
+
+
+def read_data(path):
+    data = np.loadtxt(path, delimiter=",")
+    return data
+
+
+def part_1(data: np.ndarray):
+    ## This function returns a list of areas given the coordinates as well as the maximum value in the list
+    x = data[:, 0].reshape((-1, 1))
+    y = data[:, 1].reshape((-1, 1))
+
+    dx = x - x.T + 1
+    dy = y - y.T + 1
+
+    areas = np.abs(dx * dy)
+
+    ## Exploit the fact that we only have to use half the array, since the other half is covered in the first pass trough
+    mask = np.triu_indices(areas.shape[0], 1)
+    areas = areas[mask]
+
+    return areas, float(np.amax(areas)), None
+
+
+def part_1_simple(data: np.ndarray):
+    data = data.tolist()
+
+    rect_info = []
+    areas = []
+    for i in range(0, len(data)):
+        for j in range(i + 1, len(data)):
+            area = (abs(data[i][0] - data[j][0]) + 1) * (
+                abs(data[i][1] - data[j][1]) + 1
+            )
+            areas.append(area)
+            rect_info.append(
+                Rectangle(
+                    Point(data[i][0], data[i][1]), Point(data[j][0], data[j][1]), area
+                )
+            )
+
+    return areas, float(np.amax(areas)), rect_info
+
+
+def part_2(data, rectangle_list: list[Rectangle], debug: bool = False):
+    ## Sort rectangle list based on area
+    rectangle_list.sort(key=lambda r: r.area(), reverse=True)
+
+    ## Compute the boundary of the polygon
+    polygon = Polygon(data)
+
+    print(f"#rectangles before filtering: {len(rectangle_list)}")
+    for point in data:
+        ## For each rectangle, check if any point in data lies strictly inside the rectangle (i.e. not on boundary)
+        ## If it does, then we can discard the rectangle since it contains non green/red tiles
+        rec_to_remove = []
+        for idx, rectangle in enumerate(rectangle_list):
+            # if not rectangle.is_border_point(point) and rectangle.inside_strict(point):
+            if rectangle.inside_strict(Point(point[0], point[1])):
+                if debug:
+                    print(f"Point {Point(point[0], point[1])} removes: {rectangle}")
+                rec_to_remove.append(idx)
+
+        rec_to_remove.reverse()
+        for idx in rec_to_remove:
+            rectangle_list.pop(idx)
+
+    print(f"#rectangles after filtering: {len(rectangle_list)}")
+
+    ## If it doesnt then we need to check that both the green points and the point inside the rectanle all are inside of the polygon (can be on boundary)
+    rec_to_remove = []
+    for rec_idx, rectangle in enumerate(rectangle_list):
+        for added_point in rectangle.additional_points():
+            if not polygon.inside(np.array([added_point.x, added_point.y])):
+                if debug:
+                    print(f"Point {added_point} removes: {rectangle}")
+                rec_to_remove.append(rec_idx)
+                break
+            # Can break on first time we end up here, since areas are sorted in order
+
+    rec_to_remove.reverse()
+    for idx in rec_to_remove:
+        rectangle_list.pop(idx)
+
+    return rectangle_list[0].area()
+
+
+def main():
+    path_to_data = r"C:\gitRepos\other\advent_of_code\2025\day09\input.txt"
+    # path_to_data = r"C:\gitRepos\other\advent_of_code\2025\day09\input_example.txt"
+
+    data = read_data(path_to_data)
+
+    # areas_1, area_max_1, rect_info_1 = part_1(data)
+    # print(f"{area_max_1=}")
+
+    areas_1, area_max_1, rect_info_1 = part_1_simple(data)
+    print(f"{area_max_1=}")
+
+    area_max_2 = part_2(data, rect_info_1)
+    print(f"{area_max_2=}")
+
+
+if __name__ == "__main__":
+    main()
