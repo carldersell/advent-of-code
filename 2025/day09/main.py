@@ -19,6 +19,12 @@ class Point:
             return (self.x, self.y) == (point.x, point.y)
         return False
 
+    def __add__(self, element):
+        if isinstance(element, Point):
+            return Point(self.x + element.x, self.y + element.y)
+
+        return Point(self.x + element, self.y + element)
+
     def __repr__(self):
         return f"{int(self.x)}, {int(self.y)}"
 
@@ -34,27 +40,46 @@ class Rectangle:
         self._rp1_bottom_left = point1.y <= point2.y
         self._red_point1 = point1
         self._red_point2 = point2
-        self._green_point1 = Point(point1.x, point2.y)
-        self._green_point2 = Point(point2.x, point1.y)
+        self._green_point1 = (
+            Point(point1.x, point2.y)
+            if self._rp1_bottom_left
+            else Point(point2.x, point1.y)
+        )
+        self._green_point2 = (
+            Point(point2.x, point1.y)
+            if self._rp1_bottom_left
+            else Point(point1.x, point2.y)
+        )
         self._border_points = [
             self._red_point1,
             self._red_point2,
             self._green_point1,
             self._green_point2,
         ]
-        self._point_inside = Point((point1.x + point2.x) / 2, (point1.y + point2.y) / 2)
         self._additional_points = [
             point
-            for point in [self._green_point1, self._green_point2, self._point_inside]
+            for point in [self._green_point1, self._green_point2]
             if point != point1 and point != point2
         ]
         self._area = area
+
+        tmp = [
+            self._red_point1,
+            self._green_point1,
+            self._red_point2,
+            self._green_point2,
+            self._red_point1,
+        ]
+        self._edges = [[tmp[i], tmp[i + 1]] for i in range(len(tmp) - 1)]
 
     def __repr__(self):
         return f"{self._red_point1} -> {self._red_point2}"
 
     def area(self):
         return self._area
+
+    def edges(self):
+        return self._edges
 
     def inside_strict(self, point: Point):
         if point.x <= self._red_point1.x or point.x >= self._red_point2.x:
@@ -96,20 +121,62 @@ class Polygon:
             v2x = vertix2[0]
             v2y = vertix2[1]
 
-            if v1y == v2y:
-                ## Same y value, can only intersect this edge if same y and x between
-                if v1y == py and px >= min(v1x, v2x) and px <= max(v1x, v2x):
-                    boundary_intesections = 1
-                    break
-            else:
-                ## Boundary with constant x, see if intersect!
-                if py >= min(v1y, v2y) and py <= max(v1y, v2y) and px <= v1x:
-                    if px == v1x:
-                        boundary_intesections = 1
-                        break
-                    boundary_intesections += 1
+            if min(v1x, v2x) <= px <= max(v1x, v2x) and min(v1y, v2y) <= py <= max(
+                v1y, v2y
+            ):
+                ## We are on edge, return true!
+                return True
+
+            ## Not on edge, check boundary crossings
+            if v1x == v2x and min(v1y, v2y) <= py < max(v1y, v2y) and v2x > px:
+                boundary_intesections += 1
+
+            # if v1y == v2y:
+            #     ## Same y value, can only intersect this edge if same y and x between
+            #     if v1y == py and px >= min(v1x, v2x) and px <= max(v1x, v2x):
+            #         boundary_intesections = 1
+            #         break
+            # else:
+            #     ## Boundary with constant x, see if intersect!
+            #     if py >= min(v1y, v2y) and py <= max(v1y, v2y) and px <= v1x:
+            #         if px == v1x:
+            #             boundary_intesections = 1
+            #             break
+            #         boundary_intesections += 1
 
         return boundary_intesections % 2 != 0
+
+    def line_intersect(self, side: list[Point]):
+        p1, p2 = side
+        for i in range(self._num_vertices):
+            vertix1 = self._vertices[i]
+            vertix2 = self._vertices[i + 1]
+            v1x = vertix1[0]
+            v1y = vertix1[1]
+            v2x = vertix2[0]
+            v2y = vertix2[1]
+
+            # both vertical or both horizontal
+            if (p1.x == p2.x and v1x == v2x) or (p1.y == p2.y and v1y == v2y):
+                continue
+
+            ## Vertical line
+            if p1.x == p2.x:
+                if min(v1x, v2x) < p1.x < max(v1x, v2x) and min(p1.y, p2.y) < v1y < max(
+                    p1.y, p2.y
+                ):
+                    ## Vertical line crosses horizontal edge of polygon
+                    return True
+                continue
+
+            ## Horisontal
+            if min(v1y, v2y) < p1.y < max(v1y, v2y) and min(p1.x, p2.x) < v1x < max(
+                p1.x, p2.x
+            ):
+                ## Horisontal line crosses verical edhe of polygon
+                return True
+
+        return False
 
 
 def read_data(path):
@@ -161,13 +228,12 @@ def part_2(data, rectangle_list: list[Rectangle], debug: bool = False):
     ## Compute the boundary of the polygon
     polygon = Polygon(data)
 
-    print(f"#rectangles before filtering: {len(rectangle_list)}")
+    print(f"#rectangles before point filtering: {len(rectangle_list)}")
     for point in data:
         ## For each rectangle, check if any point in data lies strictly inside the rectangle (i.e. not on boundary)
         ## If it does, then we can discard the rectangle since it contains non green/red tiles
         rec_to_remove = []
         for idx, rectangle in enumerate(rectangle_list):
-            # if not rectangle.is_border_point(point) and rectangle.inside_strict(point):
             if rectangle.inside_strict(Point(point[0], point[1])):
                 if debug:
                     print(f"Point {Point(point[0], point[1])} removes: {rectangle}")
@@ -177,9 +243,9 @@ def part_2(data, rectangle_list: list[Rectangle], debug: bool = False):
         for idx in rec_to_remove:
             rectangle_list.pop(idx)
 
-    print(f"#rectangles after filtering: {len(rectangle_list)}")
+    print(f"#rectangles after point filtering: {len(rectangle_list)}")
 
-    ## If it doesnt then we need to check that both the green points and the point inside the rectanle all are inside of the polygon (can be on boundary)
+    ## If it doesnt then we need to check that both the green points both are inside of the polygon (can be on boundary)
     rec_to_remove = []
     for rec_idx, rectangle in enumerate(rectangle_list):
         for added_point in rectangle.additional_points():
@@ -188,11 +254,27 @@ def part_2(data, rectangle_list: list[Rectangle], debug: bool = False):
                     print(f"Point {added_point} removes: {rectangle}")
                 rec_to_remove.append(rec_idx)
                 break
-            # Can break on first time we end up here, since areas are sorted in order
 
     rec_to_remove.reverse()
     for idx in rec_to_remove:
         rectangle_list.pop(idx)
+    print(f"#rectangles after corner filtering: {len(rectangle_list)}")
+
+    ## Finally we've to check remove rectangles that have sides crossing the edges of the polygon,
+    ## By using a slightly smaller rectangle we can ensure that the points are inside the rectangle, if rectangle entirely inside of box then we should have no crossing of the polygon edges
+    rec_to_remove = []
+    for rec_idx, rectangle in enumerate(rectangle_list):
+        for edge in rectangle.edges():
+            if polygon.line_intersect(edge):
+                if debug:
+                    print(f"Edge {edge} removes: {rectangle}")
+                rec_to_remove.append(rec_idx)
+                break
+            # Can break on first time we end up here, since areas are sorted in order
+    rec_to_remove.reverse()
+    for idx in rec_to_remove:
+        rectangle_list.pop(idx)
+    print(f"#rectangles after edge filtering: {len(rectangle_list)}")
 
     return rectangle_list[0].area()
 
@@ -209,7 +291,7 @@ def main():
     areas_1, area_max_1, rect_info_1 = part_1_simple(data)
     print(f"{area_max_1=}")
 
-    area_max_2 = part_2(data, rect_info_1)
+    area_max_2 = part_2(data, rect_info_1, debug=False)
     print(f"{area_max_2=}")
 
 
