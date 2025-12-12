@@ -23,6 +23,9 @@ class Point:
         if isinstance(element, Point):
             return Point(self.x + element.x, self.y + element.y)
 
+        if isinstance(element, list):
+            return Point(self.x + element[0], self.y + element[1])
+
         return Point(self.x + element, self.y + element)
 
     def __repr__(self):
@@ -37,40 +40,64 @@ class Rectangle:
             point1 = point2
             point2 = tmp_point
 
-        self._rp1_bottom_left = point1.y <= point2.y
         self._red_point1 = point1
         self._red_point2 = point2
-        self._green_point1 = (
-            Point(point1.x, point2.y)
-            if self._rp1_bottom_left
-            else Point(point2.x, point1.y)
-        )
-        self._green_point2 = (
-            Point(point2.x, point1.y)
-            if self._rp1_bottom_left
-            else Point(point1.x, point2.y)
-        )
-        self._border_points = [
-            self._red_point1,
-            self._red_point2,
-            self._green_point1,
-            self._green_point2,
-        ]
-        self._additional_points = [
-            point
-            for point in [self._green_point1, self._green_point2]
-            if point != point1 and point != point2
-        ]
         self._area = area
 
-        tmp = [
-            self._red_point1,
-            self._green_point1,
-            self._red_point2,
-            self._green_point2,
-            self._red_point1,
+        ## Construct corners so first is at bottom left
+        min_x, max_x = min(point1.x, point2.x), max(point1.x, point2.x)
+        min_y, max_y = min(point1.y, point2.y), max(point1.y, point2.y)
+        corners = [
+            Point(min_x, min_y),
+            Point(min_x, max_y),
+            Point(max_x, max_y),
+            Point(max_x, min_y),
         ]
-        self._edges = [[tmp[i], tmp[i + 1]] for i in range(len(tmp) - 1)]
+        self._x_range = [min_x, max_x]
+        self._y_range = [min_y, max_y]
+        self._additional_points = [
+            point for point in corners if point != point1 and point != point2
+        ]
+        if len(self._additional_points) > 0:
+            self._border_points = corners
+        else:
+            self._border_points = [corners[0], corners[2]]
+        self._n_border_points = len(self._border_points)
+
+        self._edges = [
+            [
+                self._border_points[i],
+                self._border_points[(i + 1) % self._n_border_points],
+            ]
+            for i in range(self._n_border_points)
+        ]
+
+        ## Make a slightly smaller rectangle as well, (adjust by 0.5 so corners are strictly inside the larger rectangle)
+        ## Have to consider rectangles with width 0 (i.e. diagonal corners on same x and/or y)
+        ## Can maybe make that rectangle larger by 0.5 and check if we cross the polygon. Should probably work as well!
+        ## Create rectangle inside to check for edge crossing with polygon
+        if len(self._additional_points) > 0:
+            self._corner_inside = [
+                self._border_points[0] + 0.5,
+                self._border_points[1] + [0.5, -0.5],
+                self._border_points[2] + -0.5,
+                self._border_points[3] + [-0.5, 0.5],
+            ]
+        else:
+            self._corner_inside = [
+                self._border_points[0] + 0.5,
+                self._border_points[1] + 0.5,
+            ]
+
+        self._edges_inside = [
+            [
+                self._corner_inside[i],
+                self._corner_inside[(i + 1) % self._n_border_points],
+            ]
+            for i in range(self._n_border_points)
+        ]
+
+        self._additional_points.append(Point((min_x + max_x) / 2, (min_y + max_y) / 2))
 
     def __repr__(self):
         return f"{self._red_point1} -> {self._red_point2}"
@@ -81,14 +108,14 @@ class Rectangle:
     def edges(self):
         return self._edges
 
+    def edges_inside(self):
+        return self._edges_inside
+
     def inside_strict(self, point: Point):
-        if point.x <= self._red_point1.x or point.x >= self._red_point2.x:
+        if point.x <= self._x_range[0] or point.x >= self._x_range[1]:
             return False
 
-        if self._rp1_bottom_left:
-            return point.y > self._red_point1.y and point.y < self._red_point2.y
-        else:
-            return point.y < self._red_point1.y and point.y > self._red_point2.y
+        return point.y > self._y_range[0] and point.y < self._y_range[1]
 
     def is_border_point(self, point: Point):
         return any([point == border_point for border_point in self._border_points])
@@ -130,19 +157,6 @@ class Polygon:
             ## Not on edge, check boundary crossings
             if v1x == v2x and min(v1y, v2y) <= py < max(v1y, v2y) and v2x > px:
                 boundary_intesections += 1
-
-            # if v1y == v2y:
-            #     ## Same y value, can only intersect this edge if same y and x between
-            #     if v1y == py and px >= min(v1x, v2x) and px <= max(v1x, v2x):
-            #         boundary_intesections = 1
-            #         break
-            # else:
-            #     ## Boundary with constant x, see if intersect!
-            #     if py >= min(v1y, v2y) and py <= max(v1y, v2y) and px <= v1x:
-            #         if px == v1x:
-            #             boundary_intesections = 1
-            #             break
-            #         boundary_intesections += 1
 
         return boundary_intesections % 2 != 0
 
@@ -264,7 +278,7 @@ def part_2(data, rectangle_list: list[Rectangle], debug: bool = False):
     ## By using a slightly smaller rectangle we can ensure that the points are inside the rectangle, if rectangle entirely inside of box then we should have no crossing of the polygon edges
     rec_to_remove = []
     for rec_idx, rectangle in enumerate(rectangle_list):
-        for edge in rectangle.edges():
+        for edge in rectangle.edges_inside():
             if polygon.line_intersect(edge):
                 if debug:
                     print(f"Edge {edge} removes: {rectangle}")
