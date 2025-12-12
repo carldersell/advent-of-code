@@ -361,8 +361,8 @@ def part_2_greedy(data, rectangle_list: list[Rectangle], debug: bool = False):
 
 
 def main():
-    path_to_data = r"C:\gitRepos\other\advent_of_code\2025\day09\input.txt"
-    # path_to_data = r"C:\gitRepos\other\advent_of_code\2025\day09\input_example.txt"
+    path_to_data = r"C:\gitRepos\other\advent_of_code\2025\input\day09_input.txt"
+    # path_to_data = r"C:\gitRepos\other\advent_of_code\2025\input\day09_example.txt"
 
     data = read_data(path_to_data)
 
