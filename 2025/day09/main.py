@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 import numpy as np
 
 
@@ -58,10 +60,9 @@ class Rectangle:
         self._additional_points = [
             point for point in corners if point != point1 and point != point2
         ]
-        if len(self._additional_points) > 0:
-            self._border_points = corners
-        else:
-            self._border_points = [corners[0], corners[2]]
+        self._additional_points.append(Point((min_x + max_x) / 2, (min_y + max_y) / 2))
+        self._n_green_points = len(self._additional_points)
+        self._border_points = corners
         self._n_border_points = len(self._border_points)
 
         self._edges = [
@@ -76,28 +77,44 @@ class Rectangle:
         ## Have to consider rectangles with width 0 (i.e. diagonal corners on same x and/or y)
         ## Can maybe make that rectangle larger by 0.5 and check if we cross the polygon. Should probably work as well!
         ## Create rectangle inside to check for edge crossing with polygon
-        if len(self._additional_points) > 0:
-            self._corner_inside = [
-                self._border_points[0] + 0.5,
-                self._border_points[1] + [0.5, -0.5],
-                self._border_points[2] + -0.5,
-                self._border_points[3] + [-0.5, 0.5],
+        coordinate_epsilon = 0.025
+        self._corner_inside = [
+            self._border_points[0] + coordinate_epsilon,
+            self._border_points[1] + [coordinate_epsilon, -coordinate_epsilon],
+            self._border_points[2] + -coordinate_epsilon,
+            self._border_points[3] + [-coordinate_epsilon, coordinate_epsilon],
+        ]
+        if self._n_green_points > 0:
+            self._edges_inside = [
+                [
+                    self._corner_inside[i],
+                    self._corner_inside[(i + 1) % self._n_border_points],
+                ]
+                for i in range(self._n_border_points)
             ]
         else:
-            self._corner_inside = [
-                self._border_points[0] + 0.5,
-                self._border_points[1] + 0.5,
-            ]
-
-        self._edges_inside = [
-            [
-                self._corner_inside[i],
-                self._corner_inside[(i + 1) % self._n_border_points],
-            ]
-            for i in range(self._n_border_points)
-        ]
-
-        self._additional_points.append(Point((min_x + max_x) / 2, (min_y + max_y) / 2))
+            if point1 == point2:
+                # Single point, no "inside"
+                self._corner_inside = []
+                self._edges_inside = []
+            elif point1.x == point2.x:
+                ## Vertical side, only interested in vertical edges offseted in x
+                self._edges_inside = [
+                    [
+                        self._corner_inside[i],
+                        self._corner_inside[(i + 1) % self._n_border_points],
+                    ]
+                    for i in [0, 2]
+                ]
+            else:
+                ## Horisontal side, only interested in horisontal edges offseted in y
+                self._edges_inside = [
+                    [
+                        self._corner_inside[i],
+                        self._corner_inside[(i + 1) % self._n_border_points],
+                    ]
+                    for i in [1, 3]
+                ]
 
     def __repr__(self):
         return f"{self._red_point1} -> {self._red_point2}"
@@ -274,7 +291,7 @@ def part_2(data, rectangle_list: list[Rectangle], debug: bool = False):
         rectangle_list.pop(idx)
     print(f"#rectangles after corner filtering: {len(rectangle_list)}")
 
-    ## Finally we've to check remove rectangles that have sides crossing the edges of the polygon,
+    ## Finally we've to remove rectangles that have sides crossing the edges of the polygon,
     ## By using a slightly smaller rectangle we can ensure that the points are inside the rectangle, if rectangle entirely inside of box then we should have no crossing of the polygon edges
     rec_to_remove = []
     for rec_idx, rectangle in enumerate(rectangle_list):
@@ -293,6 +310,56 @@ def part_2(data, rectangle_list: list[Rectangle], debug: bool = False):
     return rectangle_list[0].area()
 
 
+def part_2_greedy(data, rectangle_list: list[Rectangle], debug: bool = False):
+    ## Sort rectangle list based on area
+    rectangle_list.sort(key=lambda r: r.area(), reverse=True)
+
+    ## Compute the boundary of the polygon
+    polygon = Polygon(data)
+
+    for rec_idx, rectangle in enumerate(rectangle_list):
+        discard_rectangle = False
+        for point in data:
+            ## For each rectangle, check if any point in data lies strictly inside the rectangle (i.e. not on boundary)
+            ## If it does, then we can discard the rectangle since it contains non green/red tiles
+            if rectangle.inside_strict(Point(point[0], point[1])):
+                if debug:
+                    print(f"Point {Point(point[0], point[1])} removes: {rectangle}")
+                discard_rectangle = True
+                break
+
+            if discard_rectangle:
+                continue
+
+        ## need to check that both the green points both are inside of the polygon (can be on boundary)
+        for added_point in rectangle.additional_points():
+            ## Check if point is inside the polygon
+            if not polygon.inside(np.array([added_point.x, added_point.y])):
+                if debug:
+                    print(f"Point {added_point} removes: {rectangle}")
+                discard_rectangle = True
+                break
+
+        if discard_rectangle:
+            continue
+
+        ## Finally we've to remove rectangles that have sides crossing the edges of the polygon,
+        ## By using a slightly smaller rectangle we can ensure that the points are inside the rectangle, if rectangle entirely inside of box then we should have no crossing of the polygon edges
+        for edge in rectangle.edges_inside():
+            if polygon.line_intersect(edge):
+                if debug:
+                    print(f"Edge {edge} removes: {rectangle}")
+                discard_rectangle = True
+                break
+
+        if discard_rectangle:
+            continue
+
+        return rectangle.area()
+
+    return -1
+
+
 def main():
     path_to_data = r"C:\gitRepos\other\advent_of_code\2025\day09\input.txt"
     # path_to_data = r"C:\gitRepos\other\advent_of_code\2025\day09\input_example.txt"
@@ -304,9 +371,13 @@ def main():
 
     areas_1, area_max_1, rect_info_1 = part_1_simple(data)
     print(f"{area_max_1=}")
+    rect_info_copy = deepcopy(rect_info_1)
 
     area_max_2 = part_2(data, rect_info_1, debug=False)
     print(f"{area_max_2=}")
+
+    area_max_2_alt = part_2_greedy(data, rect_info_copy, debug=False)
+    print(f"{area_max_2_alt=}")
 
 
 if __name__ == "__main__":
