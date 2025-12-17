@@ -49,15 +49,13 @@ def generate_unique_shapes(present: np.ndarray):
 def fill_grid(
     shapes: list[list[np.ndarray]], grid: np.ndarray, n_presents_list: np.ndarray
 ):
-    heigh_extent, width_extent = grid.shape
+    height_extent, width_extent = grid.shape
 
     def rec_fill_grid(start_pos: tuple[int, int]):
         if np.sum(n_presents_list) == 0:
             ## All presents are filled!
             return True
 
-        # width_start, height_start = start_pos
-        width_start, height_start = (0, 0)
         for present_idx in range(n_presents_list.size):
             if n_presents_list[present_idx] == 0:
                 ## No more presents to place of the current shape
@@ -66,14 +64,19 @@ def fill_grid(
                 box_height, box_width = shapes[present_idx][0].shape
             else:
                 continue
-            for y in range(height_start, heigh_extent):
-                if y + box_height > heigh_extent:
+            for y in range(height_extent):
+                if y + box_height > height_extent:
                     ## We try to place present outside of area
                     break
-                for x in range(width_start, width_extent):
+                for x in range(width_extent):
                     if x + box_width > width_extent:
                         ## We try to place present outside of area
                         break
+
+                    ## We fill by row, so continue where we left of if possible
+                    # if (y, x) < (start_pos[1], start_pos[0]):
+                    #     continue
+
                     for shape in shapes[present_idx]:
                         mask = shape > 0
                         valid = (
@@ -83,16 +86,9 @@ def fill_grid(
 
                         if valid:
                             ## Fill grid
-                            # full_mask = np.full(grid.shape, False, dtype=bool)
-                            # full_mask[y : y + box_height, x : x + box_width][mask] = (
-                            #     True
-                            # )
-                            # grid[full_mask] = (
-                            #     shape[mask] * n_presents_list[present_idx] * 10
-                            # )
-                            grid[y : y + box_height, x : x + box_width][mask] = shape[
+                            grid[y : y + box_height, x : x + box_width][mask] = (
                                 shape[mask] * n_presents_list[present_idx] * 10
-                            ]
+                            )
                             ## Remove one present from list
                             n_presents_list[present_idx] -= 1
 
@@ -100,7 +96,6 @@ def fill_grid(
                                 return True
 
                             ## Failed
-                            # grid[full_mask] = 0
                             grid[y : y + box_height, x : x + box_width][mask] = 0
                             n_presents_list[present_idx] += 1
 
@@ -109,10 +104,71 @@ def fill_grid(
     return rec_fill_grid((0, 0))
 
 
+def fill_grid_pruned(
+    shapes: list[list[np.ndarray]], grid: np.ndarray, n_presents_list: np.ndarray
+):
+    height_extent, width_extent = grid.shape
+
+    presents_list_extended = np.repeat(
+        np.arange(n_presents_list.size), n_presents_list
+    ).tolist()
+    presents_list_extended = sorted(
+        presents_list_extended,
+        key=lambda idx: np.sum(shapes[idx][0] > 0).item(),
+        reverse=True,
+    )
+    counter = {idx: 0 for idx in range(n_presents_list.size)}
+
+    def rec_fill_grid(present_counter: int, start_pos: tuple[int, int]):
+        if present_counter == len(presents_list_extended):
+            ## All presents are filled!
+            return True
+
+        present_idx = presents_list_extended[present_counter]
+        box_height, box_width = shapes[present_idx][0].shape
+        for y in range(height_extent):
+            if y + box_height > height_extent:
+                ## We try to place present outside of area
+                break
+            for x in range(width_extent):
+                if x + box_width > width_extent:
+                    ## We try to place present outside of area
+                    break
+
+                ## We fill in row-major order so continue where we left of, if possible. Note that order is important, we want to check on outer loop first!
+                if (y, x) < start_pos:
+                    continue
+
+                for shape in shapes[present_idx]:
+                    mask = shape > 0
+                    valid = (
+                        np.sum(grid[y : y + box_height, x : x + box_width][mask]) == 0
+                    )
+
+                    if valid:
+                        ## Fill grid
+                        counter[present_idx] += 1
+                        fill_val = (present_idx + 1) * counter[present_idx] * 10
+                        grid[y : y + box_height, x : x + box_width][mask] = fill_val
+
+                        if rec_fill_grid(present_counter + 1, (y, x)):
+                            return True
+
+                        ## Failed
+                        grid[y : y + box_height, x : x + box_width][mask] = 0
+                        counter[present_idx] -= 1
+
+        return False
+
+    return rec_fill_grid(0, (0, 0))
+
+
 def part1(
     presents: list[np.ndarray],
     regions: list[tuple[tuple[int, int], np.ndarray]],
     fit_naive=False,
+    fit_pruned=True,
+    print_grid=False,
 ):
     ## Generate present shapes
     shapes = [generate_unique_shapes(present) for present in presents]
@@ -131,23 +187,31 @@ def part1(
             continue
 
         ## Filter our elements that fit naively
-        naive_size = n_presents_list.reshape(1, -1) @ np.array(
-            [present.size for present in presents]
-        ).reshape(-1, 1)
-        if naive_size <= x * y:
-            print(f"{region=} fits naively")
-            if fit_naive:
-                fill_grid(shapes, grid, n_presents_list.copy())
-
-            valid.append((region, grid))
-            print(valid[-1])
-            continue
+        # naive_size = n_presents_list.reshape(1, -1) @ np.array(
+        #     [present.size for present in presents]
+        # ).reshape(-1, 1)
+        # if naive_size <= x * y:
+        #     print(f"{region=} fits naively")
+        #     if fit_naive:
+        #         if fit_pruned:
+        #             fill_grid_pruned(shapes, grid, n_presents_list.copy())
+        #         else:
+        #             fill_grid(shapes, grid, n_presents_list.copy())
+        #
+        #     valid.append((region, grid))
+        #     continue
 
         ## Try to fit presents into grid
-        if fill_grid(shapes, grid, n_presents_list.copy()):
+        success = (
+            fill_grid_pruned(shapes, grid, n_presents_list.copy())
+            if fit_pruned
+            else fill_grid(shapes, grid, n_presents_list.copy())
+        )
+        if success:
             print(f"{region=} fits!")
             valid.append((region, grid))
-            print(valid[-1])
+            if print_grid:
+                print(valid[-1])
         else:
             print(f"{region=} failed")
 
@@ -156,10 +220,10 @@ def part1(
 
 
 if __name__ == "__main__":
-    path_to_data = r"C:\gitRepos\other\advent_of_code\2025\input\day12_example.txt"
-    # path_to_data = r"C:\gitRepos\other\advent_of_code\2025\input\day12_input.txt"
+    # path_to_data = r"C:\gitRepos\other\advent_of_code\2025\input\day12_example.txt"
+    path_to_data = r"C:\gitRepos\other\advent_of_code\2025\input\day12_input.txt"
 
     presents, regions = read_data(path_to_data)
 
-    counts = part1(presents, regions, True)
+    counts = part1(presents, regions, False, True, False)
     print(f"{counts=}")
