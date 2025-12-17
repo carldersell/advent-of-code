@@ -56,7 +56,8 @@ def fill_grid(
             ## All presents are filled!
             return True
 
-        width_start, height_start = start_pos
+        # width_start, height_start = start_pos
+        width_start, height_start = (0, 0)
         for present_idx in range(n_presents_list.size):
             if n_presents_list[present_idx] == 0:
                 ## No more presents to place of the current shape
@@ -82,16 +83,16 @@ def fill_grid(
 
                         if valid:
                             ## Fill grid
-                            full_mask = np.full(grid.shape, False, dtype=bool)
-                            full_mask[y : y + box_height, x : x + box_width][mask] = (
-                                True
-                            )
-                            grid[full_mask] = (
-                                shape[mask] * n_presents_list[present_idx] * 10
-                            )
-                            # grid[y : y + box_height, x : x + box_width][mask] = (
+                            # full_mask = np.full(grid.shape, False, dtype=bool)
+                            # full_mask[y : y + box_height, x : x + box_width][mask] = (
+                            #     True
+                            # )
+                            # grid[full_mask] = (
                             #     shape[mask] * n_presents_list[present_idx] * 10
                             # )
+                            grid[y : y + box_height, x : x + box_width][mask] = shape[
+                                shape[mask] * n_presents_list[present_idx] * 10
+                            ]
                             ## Remove one present from list
                             n_presents_list[present_idx] -= 1
 
@@ -99,8 +100,8 @@ def fill_grid(
                                 return True
 
                             ## Failed
-                            grid[full_mask] = 0
-                            # grid[y : y + box_height, x : x + box_width][mask] = 0
+                            # grid[full_mask] = 0
+                            grid[y : y + box_height, x : x + box_width][mask] = 0
                             n_presents_list[present_idx] += 1
 
         return False
@@ -136,7 +137,6 @@ def part1(
         if naive_size <= x * y:
             print(f"{region=} fits naively")
             if fit_naive:
-                print(f"Fitting region {region}")
                 fill_grid(shapes, grid, n_presents_list.copy())
 
             valid.append((region, grid))
@@ -157,6 +157,7 @@ def part1(
 
 if __name__ == "__main__":
     path_to_data = r"C:\gitRepos\other\advent_of_code\2025\input\day12_example.txt"
+    # path_to_data = r"C:\gitRepos\other\advent_of_code\2025\input\day12_input.txt"
 
     presents, regions = read_data(path_to_data)
 
