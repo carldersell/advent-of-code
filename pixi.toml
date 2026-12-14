@@ -1,0 +1,14 @@
+[workspace]
+authors = ["Carl Dersell <carl.dersell@leica-geosystems.com>"]
+channels = ["conda-forge"]
+name = "advent_of_code"
+platforms = ["win-64"]
+version = "0.1.0"
+
+[tasks]
+
+[dependencies]
+python = "3.13.*"
+matplotlib = ">=3.10.8,<4"
+numpy = ">=2.3.5,<3"
+scipy = ">=1.16.3,<2"
