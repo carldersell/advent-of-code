@@ -1,22 +1,34 @@
-from collections.abc import Iterable
+ALL_TRACES = {"|", "-", "F", "7", "L", "J"}
+
+CONNECTS_DIR = {
+    "above": {"|", "L", "J"},
+    "below": {"|", "F", "7"},
+    "left": {"-", "7", "J"},
+    "right": {"-", "F", "L"},
+}
+
+OFFSETS = {
+    "above": (-1, 0),
+    "below": (1, 0),
+    "left": (0, -1),
+    "right": (0, 1),
+}
+
+OPPOSITE = {"above": "below", "below": "above", "left": "right", "right": "left"}
 
 
 def read_data(path: str):
     with open(path, "r") as file:
-        data = [list(line.rstrip("\r\n")) for line in file]
-
-    return data
+        return [list(line.rstrip("\r\n")) for line in file]
 
 
 def pad_motherboard(matrix, pad_char="#"):
     new_width = len(matrix[0]) + 2
     border_row = [pad_char] * new_width
-
     padded = [border_row]
     for row in matrix:
         padded.append([pad_char] + row + [pad_char])
     padded.append(list(border_row))
-
     return padded
 
 
@@ -29,89 +41,72 @@ def print_matrix(matrix):
         print("".join(row))
 
 
-def fill_padded_matrix(padded_matrix: list[list[str]]):
-    def valid_cell(cur_cell: str, valid_chars: Iterable[str]):
-        return any(char == cur_cell for char in valid_chars)
+def to_domain_grid(padded_matrix: list[list[str]]) -> list[list[set[str]]]:
+    return [
+        [set() if ch == "#" else set(ALL_TRACES) if ch == "." else {ch} for ch in row]
+        for row in padded_matrix
+    ]
 
-    surronding_cells = {
-        "above": {
-            "offset": [-1, 0],
-            "valid_traces": (".", "|", "F", "7"),
-            "valid_connections": {"L", "|", "J"},
-        },
-        "right": {
-            "offset": [0, 1],
-            "valid_traces": (".", "-", "7", "J"),
-            "valid_connections": {"F", "-", "L"},
-        },
-        "below": {
-            "offset": [1, 0],
-            "valid_traces": (".", "|", "L", "J"),
-            "valid_connections": {"7", "|", "F"},
-        },
-        "left": {
-            "offset": [0, -1],
-            "valid_traces": (".", "-", "L", "F"),
-            "valid_connections": {"J", "-", "7"},
-        },
-    }
 
-    def fill_cell(matrix: list[list[str]], row: int, col: int):
-        # Already filled
-        if matrix[row][col] != ".":
-            return False
+def from_domain_grid(domain_grid: list[list[set[str]]]) -> list[list[str]]:
+    return [
+        [
+            "#" if not opts else next(iter(opts)) if len(opts) == 1 else "."
+            for opts in row
+        ]
+        for row in domain_grid
+    ]
 
-        possible_neighs = []
-        possible_neighs_relaxed = []  # Also accepts empty neigh
-        for key, data in surronding_cells.items():
-            neigh_cell = matrix[row + data["offset"][0]][col + data["offset"][1]]
-            if valid_cell(neigh_cell, data["valid_traces"][1:]):
-                possible_neighs.append(key)
-                possible_neighs_relaxed.append(key)
-            elif valid_cell(neigh_cell, data["valid_traces"]):
-                possible_neighs_relaxed.append(key)
 
-        if len(possible_neighs) == 2:
-            # This is the case when we have 2 filled neighbors pointing to the cell, fill missing piece
-            matrix[row][col] = list(
-                surronding_cells[possible_neighs[0]]["valid_connections"].intersection(
-                    surronding_cells[possible_neighs[1]]["valid_connections"]
-                )
-            )[0]
+def fill_padded_matrix(domain_grid: list[list[set[str]]]) -> bool:
+    # Eliminates impossible traces from each cell's candidate set. Returns True if any cell changed.
+    changed = False
+    for row_idx in range(1, len(domain_grid) - 1):
+        for col_idx in range(1, len(domain_grid[row_idx]) - 1):
+            possible_traces_cell = domain_grid[row_idx][col_idx]
+            if len(possible_traces_cell) <= 1:
+                continue
 
-            return True
-        elif len(possible_neighs_relaxed) == 2:
-            # Here we can have 1 filled neighbor and 1 unfilled neighbor, e.g. corner piece where one side is filled and the other is unknown
-            # We can also have 2 unfilled neighbors, but with non approved connections on the other neighbors, i.e. these 2 has to be connected
-            matrix[row][col] = list(
-                surronding_cells[possible_neighs_relaxed[0]][
-                    "valid_connections"
-                ].intersection(
-                    surronding_cells[possible_neighs_relaxed[1]]["valid_connections"]
-                )
-            )[0]
+            valid_traces = set()
+            for trace in possible_traces_cell:
+                ok = True
+                for direction, (dr, dc) in OFFSETS.items():
+                    possible_traces_neigh = domain_grid[row_idx + dr][col_idx + dc]
+                    opp_connects = CONNECTS_DIR[OPPOSITE[direction]]
 
-            return True
-        return False
+                    if trace in CONNECTS_DIR[direction]:
+                        # Neighbor must still have at least one shape that connects back
+                        if not possible_traces_neigh.intersection(opp_connects):
+                            ok = False
+                            break
+                    else:
+                        # Neighbor must still have at least one shape that does NOT connect back
+                        if possible_traces_neigh and not (
+                            possible_traces_neigh - opp_connects
+                        ):
+                            ok = False
+                            break
 
-    n_added_traces = 0
-    for row_idx in range(1, len(padded_matrix) - 1):
-        for col_idx in range(1, len(padded_matrix[row_idx]) - 1):
-            if fill_cell(padded_matrix, row_idx, col_idx):
-                n_added_traces += 1
+                if ok:
+                    valid_traces.add(trace)
 
-    return n_added_traces > 0
+            # Save if we have reduced the number of possibles traces
+            if len(valid_traces) < len(possible_traces_cell):
+                domain_grid[row_idx][col_idx] = valid_traces
+                changed = True
+
+    return changed
 
 
 def fill_mainbord(input_mainbord: list[list[str]]):
     padded_matrix = pad_motherboard(input_mainbord)
+    domain_grid = to_domain_grid(padded_matrix)
 
-    n_iterations = 0
-    while fill_padded_matrix(padded_matrix):
-        n_iterations += 1
-        # print(f"iteration: {n_iterations}")
+    while fill_padded_matrix(domain_grid):
+        pass
 
-    return unpad_matrix(padded_matrix)
+    solved_padded = from_domain_grid(domain_grid)
+    return unpad_matrix(solved_padded)
 
 
 def compute_cost(mainbord: list[list[str]]):
@@ -139,8 +134,8 @@ def part_1(path: str):
 
 
 if __name__ == "__main__":
-    # input = r"C:\gitRepos\other\advent_of_code\2026\input\day_09_example_1.txt"
-    input = r"C:\gitRepos\other\advent_of_code\2026\input\day_09_example_2.txt"
+    input = r"C:\gitRepos\other\advent_of_code\2026\input\day_09_example_1.txt"
+    # input = r"C:\gitRepos\other\advent_of_code\2026\input\day_09_example_2.txt"
     # input = r"C:\gitRepos\other\advent_of_code\2026\input\day_09_input.txt"
 
     mainboard = part_1(input)
